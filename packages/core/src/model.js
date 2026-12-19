@@ -10,6 +10,14 @@ export const MAX_STATEMENT_CHARACTERS = 2000;
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const MEDIA_TYPE_PATTERN = /^[a-z0-9!#$&^_.+-]+\/[a-z0-9!#$&^_.+-]+$/;
+const SELECTOR_KEYS = new Set(["type", "exact", "prefix", "suffix", "startByte", "endByte"]);
+const WORKSPACE_KEYS = new Set(["schemaVersion", "id", "name", "createdAt"]);
+const FILE_SOURCE_KEYS = new Set(["type", "label", "relativePath"]);
+const HTTP_SOURCE_KEYS = new Set(["type", "label", "requestedUrl", "finalUrl", "status"]);
+const UPLOAD_SOURCE_KEYS = new Set(["type", "label"]);
+const SNAPSHOT_KEYS = new Set(["schemaVersion", "id", "capturedAt", "mediaType", "byteLength", "sha256", "source"]);
+const CLAIM_KEYS = new Set(["schemaVersion", "id", "statement", "createdAt", "evidence"]);
+const EVIDENCE_KEYS = new Set(["snapshotId", "selector"]);
 
 function plainObject(value, path) {
   if (value === null || typeof value !== "object" || Array.isArray(value) || Object.getPrototypeOf(value) !== Object.prototype) {
@@ -19,14 +27,22 @@ function plainObject(value, path) {
 }
 
 function exactKeys(value, allowed, path) {
-  const allowedSet = new Set(allowed);
   for (const key of Object.keys(value)) {
-    if (!allowedSet.has(key)) fail("INVALID_DATA", `${path}.${key} is not a supported field.`);
+    if (!allowed.has(key)) fail("INVALID_DATA", `${path}.${key} is not a supported field.`);
   }
 }
 
+function exceedsCharacterLimit(value, maximum) {
+  let length = 0;
+  for (const _character of value) {
+    length += 1;
+    if (length > maximum) return true;
+  }
+  return false;
+}
+
 function nonEmptyString(value, path, maximum = 10_000) {
-  if (typeof value !== "string" || value.trim() === "" || [...value].length > maximum) {
+  if (typeof value !== "string" || value.trim() === "" || exceedsCharacterLimit(value, maximum)) {
     fail("INVALID_DATA", `${path} must be a non-empty string of at most ${maximum} characters.`);
   }
   return value;
@@ -60,11 +76,14 @@ export function decodeUtf8(bytes, label = "snapshot") {
 }
 
 function contextBefore(text, index, count = 32) {
-  return [...text.slice(0, index)].slice(-count).join("");
+  // Each Unicode code point takes at most two UTF-16 code units.
+  const window = text.slice(Math.max(0, index - 2 * count), index);
+  return [...window].slice(-count).join("");
 }
 
 function contextAfter(text, index, count = 32) {
-  return [...text.slice(index)].slice(0, count).join("");
+  const window = text.slice(index, index + 2 * count);
+  return [...window].slice(0, count).join("");
 }
 
 function byteOrderMarkLength(bytes) {
@@ -92,11 +111,11 @@ export function createTextSelector(bytes, exact) {
 
 export function validateTextSelector(value, path = "selector") {
   const selector = plainObject(value, path);
-  exactKeys(selector, ["type", "exact", "prefix", "suffix", "startByte", "endByte"], path);
+  exactKeys(selector, SELECTOR_KEYS, path);
   if (selector.type !== "TextQuoteSelector") fail("INVALID_DATA", `${path}.type must equal TextQuoteSelector.`);
   nonEmptyString(selector.exact, `${path}.exact`, MAX_QUOTE_CHARACTERS);
-  if (typeof selector.prefix !== "string" || [...selector.prefix].length > 32) fail("INVALID_DATA", `${path}.prefix is invalid.`);
-  if (typeof selector.suffix !== "string" || [...selector.suffix].length > 32) fail("INVALID_DATA", `${path}.suffix is invalid.`);
+  if (typeof selector.prefix !== "string" || exceedsCharacterLimit(selector.prefix, 32)) fail("INVALID_DATA", `${path}.prefix is invalid.`);
+  if (typeof selector.suffix !== "string" || exceedsCharacterLimit(selector.suffix, 32)) fail("INVALID_DATA", `${path}.suffix is invalid.`);
   integer(selector.startByte, `${path}.startByte`);
   integer(selector.endByte, `${path}.endByte`, selector.startByte + 1);
   return selector;
@@ -105,8 +124,9 @@ export function validateTextSelector(value, path = "selector") {
 export function verifyTextSelector(bytes, selector) {
   validateTextSelector(selector);
   if (selector.endByte > bytes.length) fail("SELECTOR_MISMATCH", "Evidence byte offsets exceed the snapshot size.");
-  const selected = decodeUtf8(bytes.subarray(selector.startByte, selector.endByte), "selected evidence");
-  if (selected !== selector.exact) fail("SELECTOR_MISMATCH", "Evidence bytes no longer match the exact quote.");
+  // An embedded U+FEFF at the start of a quote is part of its text.
+  const selected = bytes.subarray(selector.startByte, selector.endByte);
+  if (!Buffer.from(selector.exact, "utf8").equals(selected)) fail("SELECTOR_MISMATCH", "Evidence bytes no longer match the exact quote.");
   const rebuilt = createTextSelector(bytes, selector.exact);
   for (const key of ["prefix", "suffix", "startByte", "endByte"]) {
     if (rebuilt[key] !== selector[key]) fail("SELECTOR_MISMATCH", `Evidence ${key} no longer matches the snapshot.`);
@@ -116,7 +136,7 @@ export function verifyTextSelector(bytes, selector) {
 
 export function validateWorkspace(value) {
   const workspace = plainObject(value, "workspace");
-  exactKeys(workspace, ["schemaVersion", "id", "name", "createdAt"], "workspace");
+  exactKeys(workspace, WORKSPACE_KEYS, "workspace");
   if (workspace.schemaVersion !== SCHEMA_VERSION) fail("UNSUPPORTED_SCHEMA", `workspace.schemaVersion must equal ${SCHEMA_VERSION}.`);
   uuid(workspace.id, "workspace.id");
   nonEmptyString(workspace.name, "workspace.name", 120);
@@ -128,10 +148,10 @@ function validateSource(value, path) {
   const source = plainObject(value, path);
   if (!["file", "upload", "http"].includes(source.type)) fail("INVALID_DATA", `${path}.type is unsupported.`);
   const allowed = source.type === "file"
-    ? ["type", "label", "relativePath"]
+    ? FILE_SOURCE_KEYS
     : source.type === "http"
-      ? ["type", "label", "requestedUrl", "finalUrl", "status"]
-      : ["type", "label"];
+      ? HTTP_SOURCE_KEYS
+      : UPLOAD_SOURCE_KEYS;
   exactKeys(source, allowed, path);
   nonEmptyString(source.label, `${path}.label`, 500);
   if (source.type === "http") {
@@ -147,7 +167,7 @@ function validateSource(value, path) {
 
 export function validateSnapshot(value, path = "snapshot") {
   const snapshot = plainObject(value, path);
-  exactKeys(snapshot, ["schemaVersion", "id", "capturedAt", "mediaType", "byteLength", "sha256", "source"], path);
+  exactKeys(snapshot, SNAPSHOT_KEYS, path);
   if (snapshot.schemaVersion !== SCHEMA_VERSION) fail("UNSUPPORTED_SCHEMA", `${path}.schemaVersion must equal ${SCHEMA_VERSION}.`);
   uuid(snapshot.id, `${path}.id`);
   timestamp(snapshot.capturedAt, `${path}.capturedAt`);
@@ -160,7 +180,7 @@ export function validateSnapshot(value, path = "snapshot") {
 
 export function validateClaim(value, path = "claim") {
   const claim = plainObject(value, path);
-  exactKeys(claim, ["schemaVersion", "id", "statement", "createdAt", "evidence"], path);
+  exactKeys(claim, CLAIM_KEYS, path);
   if (claim.schemaVersion !== SCHEMA_VERSION) fail("UNSUPPORTED_SCHEMA", `${path}.schemaVersion must equal ${SCHEMA_VERSION}.`);
   uuid(claim.id, `${path}.id`);
   nonEmptyString(claim.statement, `${path}.statement`, MAX_STATEMENT_CHARACTERS);
@@ -170,7 +190,7 @@ export function validateClaim(value, path = "claim") {
   }
   claim.evidence.forEach((link, index) => {
     plainObject(link, `${path}.evidence[${index}]`);
-    exactKeys(link, ["snapshotId", "selector"], `${path}.evidence[${index}]`);
+    exactKeys(link, EVIDENCE_KEYS, `${path}.evidence[${index}]`);
     uuid(link.snapshotId, `${path}.evidence[${index}].snapshotId`);
     validateTextSelector(link.selector, `${path}.evidence[${index}].selector`);
   });

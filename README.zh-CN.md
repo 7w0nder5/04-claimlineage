@@ -1,10 +1,6 @@
-# Project 04 · ClaimLineage
+# ClaimLineage · 给引文保留一份能离线核对的原文
 
-> Independent GitHub Project 04
-
-ClaimLineage 是一个本地优先的证据工作区：把论断连接到不可变来源快照中的精确引文，检测原始来源是否漂移，并导出可由另一台机器离线验证的证据包。
-
-它回答的是一个边界清晰的问题：**这个论断是否仍然指向同一组已保存的证据字节？** 它不判断论断或来源是否真实。
+如果文章发布后引用的网页改了，审稿人怎么找到当时那句话？ClaimLineage 保存来源快照，记录引文所在的 UTF-8 字节范围。把导出的 `.clb` 文件交给审稿人，对方在离线环境也能检查原文和引文是否一致。论断是否成立仍需人工判断。
 
 [English](README.md)
 
@@ -21,7 +17,7 @@ node packages/cli/src/cli.js list --workspace demo
 复制 `list` 输出的快照 ID，再用来源中仅出现一次的原文创建论断：
 
 ```sh
-node packages/cli/src/cli.js claim add --workspace demo --snapshot <snapshot-id> --statement "存档页面之后仍可离线校验。" --quote "A saved source snapshot can be verified later"
+node packages/cli/src/cli.js claim add --workspace demo --snapshot <snapshot-id> --statement "存档可保留论断引用的原始证据。" --quote "Archived sources preserve the exact evidence used by a claim."
 node packages/cli/src/cli.js verify --workspace demo
 node packages/cli/src/cli.js bundle export demo.clb --workspace demo
 node packages/cli/src/cli.js bundle verify demo.clb
@@ -49,7 +45,7 @@ node packages/cli/src/cli.js serve --workspace demo
 - 工作区和输出文件均不覆盖已有内容。
 - 元数据写入使用互斥锁、恢复日志、临时文件、同步和原子重命名；证据包先在暂存工作区中完成写入与校验，再发布到目标位置。
 - 每次重定向都会重新校验协议并重新解析地址；任一解析结果属于私有、回环、链路本地、保留、文档或组播地址时立即停止。
-- 拒绝 URL 凭据、HTTPS 降级、压缩响应、超过 10 MiB 的响应和超过五次的重定向。
+- 拒绝 URL 凭据、HTTPS 降级、重定向环、压缩响应、超过 10 MiB 的响应和超过五个不同目标的重定向。
 - 证据包拒绝缺失、损坏、格式错误或未引用的对象，并限制为 64 MiB。
 - 本地网页写请求要求会话令牌、精确 Host 和精确 Origin。
 

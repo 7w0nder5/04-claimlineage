@@ -71,6 +71,30 @@ test("HTTP capture rejects HTTPS downgrade and redirect overflow", async () => {
   );
 });
 
+test("HTTP capture stops a redirect loop before repeating a request", async () => {
+  const requested = [];
+  const resolver = async () => [{ address: "8.8.8.8", family: 4 }];
+  await assert.rejects(
+    () => fetchHttpSnapshot("https://loop.example/a", {
+      resolver,
+      requester: async (url) => {
+        requested.push(url.href);
+        return {
+          status: 302,
+          location: url.pathname === "/a" ? "/b" : "/a",
+          headers: {},
+          bytes: Buffer.alloc(0),
+        };
+      },
+    }),
+    (error) => error.code === "TOO_MANY_REDIRECTS" && /redirect loop/.test(error.message),
+  );
+  assert.deepEqual(requested, [
+    "https://loop.example/a",
+    "https://loop.example/b",
+  ]);
+});
+
 async function localServer(t, handler) {
   const server = http.createServer(handler);
   await new Promise((resolve, reject) => {

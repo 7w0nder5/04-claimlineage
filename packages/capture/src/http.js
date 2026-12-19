@@ -188,6 +188,7 @@ export async function fetchHttpSnapshot(input, {
 } = {}) {
   const requested = validateCaptureUrl(input);
   let current = requested;
+  const visited = new Set([current.href]);
   for (let redirects = 0; redirects <= MAX_REDIRECTS; redirects += 1) {
     const address = await resolvePublicAddress(current, resolver);
     let response;
@@ -201,6 +202,8 @@ export async function fetchHttpSnapshot(input, {
       if (redirects === MAX_REDIRECTS) fail("TOO_MANY_REDIRECTS", `Source exceeded ${MAX_REDIRECTS} redirects.`);
       const next = validateCaptureUrl(new URL(response.location, current).href);
       if (current.protocol === "https:" && next.protocol !== "https:") fail("INSECURE_REDIRECT", "An HTTPS source cannot redirect to HTTP.");
+      if (visited.has(next.href)) fail("TOO_MANY_REDIRECTS", "Source entered a redirect loop.");
+      visited.add(next.href);
       current = next;
       continue;
     }

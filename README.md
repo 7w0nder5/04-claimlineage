@@ -1,28 +1,8 @@
-# Project 04 · ClaimLineage
+# ClaimLineage · Verify the source behind a quotation
 
-> Independent GitHub Project 04
-
-ClaimLineage is a local-first workspace that connects claims to exact quotes inside immutable source snapshots, detects source drift, and exports evidence bundles that another machine can verify offline.
-
-It answers a narrow but important question: **does this claim still point to the same saved evidence bytes?** It does not decide whether a claim or source is true.
-
-```text
-claim
-  └─ exact quote + UTF-8 byte offsets
-       └─ immutable snapshot
-            └─ SHA-256 digest
-                 └─ deterministic offline bundle
-```
+A reviewer opens a citation and finds the page has changed. Which passage supported the original claim? ClaimLineage saves the source, records the quote and its exact UTF-8 byte range, and exports a `.clb` file that the reviewer can verify offline. A successful check confirms the saved evidence is intact. Assessing the claim still takes human judgment.
 
 [简体中文](README.zh-CN.md)
-
-## Why it exists
-
-Web links change, disappear, and silently replace their contents. A large study of scholarly documents found almost 10% of links were dead, while more recent research describes the continuing problem as reference rot ([Zittrain, Albert, and Lessig](https://arxiv.org/abs/1901.07440), [Klein et al.](https://arxiv.org/abs/2401.04887)). A bookmark or citation manager can preserve a reference, but a reviewer still needs to know which saved bytes support which statement.
-
-The W3C PROV family describes provenance as information used to assess quality, reliability, and trustworthiness, and defines a model for exchanging it ([PROV Overview](https://www.w3.org/TR/prov-overview/), [PROV Primer](https://www.w3.org/TR/prov-primer/)). ClaimLineage applies that principle to a practical local workflow: snapshot, quote, verify, share.
-
-Existing tools cover adjacent needs. Zotero manages references and attachments ([Zotero quick start guide](https://www.zotero.org/support/quick_start_guide)); Hypothesis exports annotations ([Hypothesis export documentation](https://web.hypothes.is/help/exporting-and-importing-annotations/)); GitHub artifact attestations connect build artifacts to their origin, while explicitly not guaranteeing that an artifact is safe ([GitHub documentation](https://docs.github.com/en/actions/concepts/security/artifact-attestations)). ClaimLineage focuses on the missing connection between a human-readable claim, an exact passage, immutable bytes, and a portable verifier.
 
 ## Try it in two minutes
 
@@ -37,7 +17,7 @@ node packages/cli/src/cli.js list --workspace demo
 Copy the snapshot ID printed by `list`, then create a claim using an exact, unique quote:
 
 ```sh
-node packages/cli/src/cli.js claim add --workspace demo --snapshot <snapshot-id> --statement "Archived pages can still be checked offline." --quote "A saved source snapshot can be verified later"
+node packages/cli/src/cli.js claim add --workspace demo --snapshot <snapshot-id> --statement "An archive preserves the evidence for a claim." --quote "Archived sources preserve the exact evidence used by a claim."
 node packages/cli/src/cli.js verify --workspace demo
 node packages/cli/src/cli.js bundle export demo.clb --workspace demo
 node packages/cli/src/cli.js bundle verify demo.clb
@@ -84,7 +64,7 @@ Exit code `0` means success or a source was confirmed unchanged, `1` means a che
 - Metadata writes use a workspace lock, a recovery journal, temporary files, file sync, and atomic rename. Bundle import builds and verifies a staging workspace before publishing it.
 - Existing workspaces and bundle output files are never overwritten.
 - Every redirect target is validated and resolved again. If any returned IP address is private, loopback, link-local, reserved, documentation-only, or multicast, capture stops.
-- HTTPS-to-HTTP redirects, URL credentials, compressed responses, responses over 10 MiB, and more than five redirects are rejected.
+- HTTPS-to-HTTP redirects, redirect loops, URL credentials, compressed responses, responses over 10 MiB, and more than five distinct redirects are rejected.
 - Bundles are limited to 64 MiB and reject absent, corrupt, malformed, or unreferenced objects.
 - Workspace metadata and object paths reject symbolic links.
 - The web API requires both a per-process token and the exact loopback host; write requests also require the exact origin.

@@ -7,6 +7,7 @@ import {
   decodeUtf8,
   sha256,
   validateCollections,
+  validateWorkspace,
   verifyTextSelector,
 } from "../packages/core/src/index.js";
 
@@ -34,6 +35,20 @@ test("UTF-8 decoder rejects malformed bytes", () => {
   assert.throws(() => decodeUtf8(Buffer.from([0xc3, 0x28])), /not valid UTF-8/);
 });
 
+test("workspace character limits count Unicode code points without splitting pairs", () => {
+  const workspace = {
+    schemaVersion: 1,
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "😀".repeat(120),
+    createdAt: "2026-01-02T03:04:05.000Z",
+  };
+  assert.equal(validateWorkspace(workspace), workspace);
+  assert.throws(
+    () => validateWorkspace({ ...workspace, name: `${workspace.name}😀` }),
+    /at most 120 characters/,
+  );
+});
+
 test("text selector records UTF-8 byte offsets, context, and BOM", () => {
   const bytes = Buffer.from("\ufeffalpha 猫 beta", "utf8");
   const selector = createTextSelector(bytes, "猫");
@@ -46,6 +61,23 @@ test("text selector records UTF-8 byte offsets, context, and BOM", () => {
     endByte: 12,
   });
   assert.equal(verifyTextSelector(bytes, selector), true);
+});
+
+test("long mixed Unicode context keeps exactly 32 code points on each side", () => {
+  const before = "文😀".repeat(20000) + "a";
+  const after = "b" + "😀文".repeat(20000);
+  const bytes = Buffer.from(before + "target" + after);
+  const quote = createTextSelector(bytes, "target");
+  assert.equal(quote.prefix, [...before].slice(-32).join(""));
+  assert.equal(quote.suffix, [...after].slice(0, 32).join(""));
+  assert.equal(verifyTextSelector(bytes, quote), true);
+});
+
+test("an embedded U+FEFF belongs to the quote when verifying selected bytes", () => {
+  const bytes = Buffer.from("one\\ufefftwo");
+  const quote = createTextSelector(bytes, "\\ufefftwo");
+  assert.equal(quote.startByte, 3);
+  assert.equal(verifyTextSelector(bytes, quote), true);
 });
 
 test("text selector rejects absent and repeated quotes", () => {
