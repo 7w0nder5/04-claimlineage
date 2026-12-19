@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import http from "node:http";
 import path from "node:path";
+import { TextDecoder } from "node:util";
 import { fileURLToPath } from "node:url";
 import { addClaim, loadWorkspace, verifyWorkspace } from "../../packages/storage/src/workspace.js";
 import { captureHttp } from "../../packages/capture/src/http.js";
@@ -52,8 +53,14 @@ async function jsonBody(request) {
     fail("INVALID_CONTENT_TYPE", "JSON requests require Content-Type: application/json.");
   }
   const bytes = await bodyBytes(request, MAX_JSON_BYTES);
+  let source;
   try {
-    return JSON.parse(bytes.toString("utf8"));
+    source = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    fail("INVALID_JSON", "Request body is not valid UTF-8 JSON.");
+  }
+  try {
+    return JSON.parse(source);
   } catch (error) {
     fail("INVALID_JSON", `Request body is not valid JSON: ${error.message}`);
   }

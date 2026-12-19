@@ -68,6 +68,7 @@ Exit code `0` means success or a source was confirmed unchanged, `1` means a che
 - Bundles are limited to 64 MiB and reject absent, corrupt, malformed, or unreferenced objects.
 - Workspace metadata and object paths reject symbolic links.
 - The web API requires both a per-process token and the exact loopback host; write requests also require the exact origin.
+- Web JSON request bodies use strict UTF-8 decoding and are limited to 64 KiB.
 
 These controls prove content integrity within the stated model. They do not prove authorship, authenticity, factual accuracy, or safety. Read the [security model](docs/spec/security.md) before using ClaimLineage in a sensitive workflow.
 

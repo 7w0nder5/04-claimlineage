@@ -101,3 +101,24 @@ test("web API returns bounded structured errors without internal paths", async (
   assert.equal(body.error.code, "INVALID_JSON");
   assert.equal(JSON.stringify(body).includes(web.root), false);
 });
+
+test("web API rejects malformed UTF-8 before JSON field validation", async (t) => {
+  const web = await runningWeb(t);
+  const bytes = Buffer.concat([
+    Buffer.from('{"statement":"', "utf8"),
+    Buffer.from([0xff]),
+    Buffer.from('","snapshotId":"not-an-id","quote":"x"}', "utf8"),
+  ]);
+  const response = await fetch(`${web.origin}/api/claims`, {
+    method: "POST",
+    headers: apiHeaders(web, { "Content-Type": "application/json" }),
+    body: bytes,
+  });
+  assert.equal(response.status, 400);
+  assert.deepEqual(await response.json(), {
+    error: {
+      code: "INVALID_JSON",
+      message: "Request body is not valid UTF-8 JSON.",
+    },
+  });
+});

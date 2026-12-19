@@ -48,6 +48,7 @@ node packages/cli/src/cli.js serve --workspace demo
 - 拒绝 URL 凭据、HTTPS 降级、重定向环、压缩响应、超过 10 MiB 的响应和超过五个不同目标的重定向。
 - 证据包拒绝缺失、损坏、格式错误或未引用的对象，并限制为 64 MiB。
 - 本地网页写请求要求会话令牌、精确 Host 和精确 Origin。
+- 网页 JSON 请求体必须是严格 UTF-8，大小上限为 64 KiB。
 
 完整说明见[安全模型](docs/spec/security.md)。这些机制验证内容完整性，不验证作者身份、来源真实性、事实正确性或文件安全性。
 
