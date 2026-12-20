@@ -4,7 +4,7 @@ import http from "node:http";
 import path from "node:path";
 import { TextDecoder } from "node:util";
 import { fileURLToPath } from "node:url";
-import { addClaim, loadWorkspace, verifyWorkspace } from "../../packages/storage/src/workspace.js";
+import { addClaim, linkEvidence, loadWorkspace, verifyWorkspace } from "../../packages/storage/src/workspace.js";
 import { captureHttp } from "../../packages/capture/src/http.js";
 import { importUpload } from "../../packages/capture/src/file.js";
 import { MAX_SNAPSHOT_BYTES, ClaimLineageError, fail } from "../../packages/core/src/index.js";
@@ -48,8 +48,9 @@ async function bodyBytes(request, maximum) {
   return Buffer.concat(chunks, length);
 }
 
-async function jsonBody(request) {
-  if (!String(request.headers["content-type"] || "").toLowerCase().startsWith("application/json")) {
+async function jsonBody(request, fields) {
+  const type = String(request.headers["content-type"] || "").split(";", 1)[0].trim();
+  if (type.toLowerCase() !== "application/json") {
     fail("INVALID_CONTENT_TYPE", "JSON requests require Content-Type: application/json.");
   }
   const bytes = await bodyBytes(request, MAX_JSON_BYTES);
@@ -59,11 +60,18 @@ async function jsonBody(request) {
   } catch {
     fail("INVALID_JSON", "Request body is not valid UTF-8 JSON.");
   }
+  let input;
   try {
-    return JSON.parse(source);
-  } catch (error) {
-    fail("INVALID_JSON", `Request body is not valid JSON: ${error.message}`);
+    input = JSON.parse(source);
+  } catch {
+    fail("INVALID_JSON", "Request body is not valid JSON.");
   }
+  if (!input || typeof input !== "object" || Array.isArray(input)
+    || Object.keys(input).length !== fields.length
+    || !fields.every((key) => Object.hasOwn(input, key) && typeof input[key] === "string")) {
+    fail("INVALID_REQUEST", "Unexpected request fields or types.");
+  }
+  return input;
 }
 
 async function publicState(root) {
@@ -106,17 +114,19 @@ export async function startWebServer(root, { port = 4177, token = randomBytes(32
         return;
       }
       if (request.method === "POST" && requestUrl.pathname === "/api/claims") {
-        const input = await jsonBody(request);
-        const claim = await addClaim(root, {
-          statement: input.statement,
-          snapshotId: input.snapshotId,
-          quote: input.quote,
-        });
+        const input = await jsonBody(request, ["statement", "snapshotId", "quote"]);
+        const claim = await addClaim(root, input);
+        sendJson(response, 201, { claim });
+        return;
+      }
+      if (request.method === "POST" && requestUrl.pathname === "/api/evidence") {
+        const input = await jsonBody(request, ["claimId", "snapshotId", "quote"]);
+        const claim = await linkEvidence(root, input);
         sendJson(response, 201, { claim });
         return;
       }
       if (request.method === "POST" && requestUrl.pathname === "/api/captures") {
-        const input = await jsonBody(request);
+        const input = await jsonBody(request, ["url"]);
         const snapshot = await captureHttp(root, input.url);
         sendJson(response, 201, { snapshot });
         return;
@@ -137,7 +147,7 @@ export async function startWebServer(root, { port = 4177, token = randomBytes(32
         return;
       }
       if (request.method === "POST" && requestUrl.pathname === "/api/verify") {
-        await jsonBody(request);
+        await jsonBody(request, []);
         sendJson(response, 200, await verifyWorkspace(root));
         return;
       }

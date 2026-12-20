@@ -134,3 +134,10 @@ textarea { resize: vertical; line-height: 1.5; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; scroll-behavior: auto !important; }
 }
+
+[hidden] { display: none !important; }
+.claim-card, .evidence > div { min-width: 0; overflow-wrap: anywhere; }
+.evidence details { margin-top: 10px; font-size: .85rem; color: var(--muted); }
+.evidence summary { cursor: pointer; }
+.evidence details p { white-space: pre-wrap; }
+.evidence mark { background: var(--accent); color: #11150c; }

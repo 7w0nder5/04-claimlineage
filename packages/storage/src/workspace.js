@@ -25,7 +25,7 @@ import {
   validateSnapshotBytes,
   validateTextSelector,
   validateWorkspace,
-  verifyTextSelector,
+  verifyTextSelectors,
 } from "../../core/src/index.js";
 
 const DATA_DIRECTORY = ".claimlineage";
@@ -135,12 +135,22 @@ async function recoverPendingSnapshotTransaction(place) {
   });
 }
 
-async function atomicWriteJson(file, value) {
+function encodeMetadata(value, maximum = METADATA_LIMIT) {
+  const json = canonicalJson(value);
+  if (Buffer.byteLength(json) > maximum) fail("METADATA_TOO_LARGE", "Metadata exceeds the workspace read limit.");
+  return json;
+}
+
+async function atomicWriteJson(file, value, maximum = METADATA_LIMIT) {
+  return atomicWriteText(file, encodeMetadata(value, maximum));
+}
+
+async function atomicWriteText(file, json) {
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   let handle;
   try {
     handle = await open(temporary, "wx", 0o600);
-    await handle.writeFile(canonicalJson(value), "utf8");
+    await handle.writeFile(json, "utf8");
     await handle.sync();
     await handle.close();
     handle = undefined;
@@ -294,6 +304,9 @@ export async function addSnapshot(root, {
     const nextSnapshots = [...current.snapshots, snapshot].sort((left, right) => left.id.localeCompare(right.id));
     const nextLocalSources = { ...current.localSources };
     if (localPath) nextLocalSources[snapshot.id] = localPath;
+    // Both files must fit before publishing a journal that recovery would replay.
+    const snapshotsJson = encodeMetadata(nextSnapshots);
+    const sourcesJson = encodeMetadata(nextLocalSources);
     const objectPath = path.join(current.place.objects, digest);
     let objectExisted;
     try {
@@ -310,17 +323,41 @@ export async function addSnapshot(root, {
       localSources: nextLocalSources,
       objectDigest: digest,
       objectExisted,
-    });
+    }, TRANSACTION_LIMIT);
     await onTransactionStep("journal");
     await writeObject(current.place, digest, bytes, { onObjectWriteStep });
     await onTransactionStep("object");
-    await atomicWriteJson(current.place.snapshots, nextSnapshots);
+    await atomicWriteText(current.place.snapshots, snapshotsJson);
     await onTransactionStep("snapshots");
-    await atomicWriteJson(current.place.localSources, nextLocalSources);
+    await atomicWriteText(current.place.localSources, sourcesJson);
     await onTransactionStep("localSources");
     await rm(current.place.transaction);
   });
   return snapshot;
+}
+
+async function evidenceFor(state, snapshotId, quote) {
+  const snapshot = state.snapshots.find((item) => item.id === snapshotId);
+  if (!snapshot) fail("MISSING_SNAPSHOT", `Snapshot ${snapshotId} does not exist.`);
+  const bytes = await readObject(state.place, snapshot.sha256);
+  validateSnapshotBytes(snapshot, bytes);
+  return { snapshotId, selector: createTextSelector(bytes, quote) };
+}
+
+export async function linkEvidence(root, { claimId, snapshotId, quote }) {
+  const state = await loadWorkspace(root);
+  return withWriteLock(state.place, async () => {
+    const current = await loadWorkspace(root);
+    const claim = current.claims.find((item) => item.id === claimId);
+    if (!claim) fail("MISSING_CLAIM", "The selected claim does not exist.");
+    if (claim.evidence.some((link) => link.snapshotId === snapshotId && link.selector.exact === quote)) {
+      fail("DUPLICATE_EVIDENCE", "This quote is already linked to the claim.");
+    }
+    claim.evidence.push(await evidenceFor(current, snapshotId, quote));
+    validateClaim(claim);
+    await atomicWriteJson(current.place.claims, current.claims);
+    return claim;
+  });
 }
 
 export async function addClaim(root, {
@@ -331,16 +368,13 @@ export async function addClaim(root, {
   now = () => new Date(),
 }) {
   const state = await loadWorkspace(root);
-  const snapshot = state.snapshots.find((item) => item.id === snapshotId);
-  if (!snapshot) fail("MISSING_SNAPSHOT", `Snapshot ${snapshotId} does not exist.`);
-  const bytes = await readObject(state.place, snapshot.sha256);
-  validateSnapshotBytes(snapshot, bytes);
+  const evidence = await evidenceFor(state, snapshotId, quote);
   const claim = {
     schemaVersion: SCHEMA_VERSION,
     id: idFactory(),
     statement,
     createdAt: now().toISOString(),
-    evidence: [{ snapshotId, selector: createTextSelector(bytes, quote) }],
+    evidence: [evidence],
   };
   validateClaim(claim);
   await withWriteLock(state.place, async () => {
@@ -368,16 +402,16 @@ export async function verifyWorkspace(root) {
     referenced.add(snapshot.sha256);
   }
   const snapshotsById = new Map(state.snapshots.map((item) => [item.id, item]));
-  const verifiedSelectors = new Set();
+  const checks = new Map();
   for (const claim of state.claims) {
-    for (const evidence of claim.evidence) {
-      const snapshot = snapshotsById.get(evidence.snapshotId);
-      const selectorKey = `${snapshot.sha256}\n${canonicalJson(evidence.selector)}`;
-      if (!verifiedSelectors.has(selectorKey)) {
-        verifyTextSelector(objectBytes.get(snapshot.sha256), evidence.selector);
-        verifiedSelectors.add(selectorKey);
-      }
+    for (const { snapshotId, selector } of claim.evidence) {
+      const digest = snapshotsById.get(snapshotId).sha256;
+      if (!checks.has(digest)) checks.set(digest, new Map());
+      checks.get(digest).set(canonicalJson(selector), selector);
     }
+  }
+  for (const [digest, selectors] of checks) {
+    verifyTextSelectors(objectBytes.get(digest), selectors.values());
   }
   const entries = await readdir(state.place.objects, { withFileTypes: true });
   const orphanObjects = [];

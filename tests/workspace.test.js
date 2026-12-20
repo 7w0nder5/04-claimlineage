@@ -5,6 +5,7 @@ import test from "node:test";
 import { importFile, importUpload, mediaTypeForName } from "../packages/capture/src/file.js";
 import {
   addClaim,
+  linkEvidence,
   addSnapshot,
   currentSourceBytes,
   initWorkspace,
@@ -12,7 +13,7 @@ import {
   replaceWorkspaceData,
   verifyWorkspace,
 } from "../packages/storage/src/workspace.js";
-import { sha256 } from "../packages/core/src/index.js";
+import { canonicalJson, sha256 } from "../packages/core/src/index.js";
 import { fixedIdentity, temporaryDirectory } from "./helpers.js";
 
 test("workspace initialization creates the exact private data layout", async (t) => {
@@ -41,6 +42,45 @@ test("file import, exact claim, and full verification form one working lineage",
   assert.equal(claim.evidence[0].selector.exact, "Second fact.");
   const report = await verifyWorkspace(root);
   assert.deepEqual({ snapshots: report.snapshots, claims: report.claims, objects: report.objects }, { snapshots: 1, claims: 1, objects: 1 });
+});
+
+test("a second quote must verify independently and cannot replace the first", async (t) => {
+  const root = await temporaryDirectory(t);
+  await initWorkspace(root);
+  const bytes = Buffer.from("First 数据 and second passage.");
+  const snapshot = await importUpload(root, { bytes, name: "facts.txt" });
+  const snapshotId = snapshot.id;
+  const claim = await addClaim(root, { statement: "Two passages", snapshotId, quote: "First 数据" });
+  const current = await linkEvidence(root, { claimId: claim.id, snapshotId, quote: "second passage" });
+  assert.deepEqual(current.evidence[0], claim.evidence[0]);
+  assert.equal(current.createdAt, claim.createdAt);
+  assert.equal((await verifyWorkspace(root)).valid, true);
+  current.evidence[1].selector.prefix = "changed";
+  const state = await loadWorkspace(root);
+  await writeFile(state.place.claims, JSON.stringify([current]));
+  await assert.rejects(verifyWorkspace(root), { code: "SELECTOR_MISMATCH" });
+});
+
+test("an oversized link leaves the previous claims file readable and unchanged", async (t) => {
+  const root = await temporaryDirectory(t);
+  await initWorkspace(root);
+  const quote = "证".repeat(4000);
+  const { id: snapshotId } = await importUpload(root, { bytes: Buffer.from(quote + " " + "据".repeat(4000)), name: "facts.txt" });
+  const claim = await addClaim(root, { statement: "证据", snapshotId, quote });
+  const { place } = await loadWorkspace(root);
+  const { idFactory } = fixedIdentity();
+  const size = (rows) => Buffer.byteLength(canonicalJson(rows));
+  const increment = size([claim, claim]) - size([claim]);
+  const extra = Math.floor((5 * 1024 * 1024 - size([claim])) / increment);
+  const rows = [claim, ...Array.from({ length: extra }, () => ({ ...claim, id: idFactory() }))];
+  const before = canonicalJson(rows);
+  await writeFile(place.claims, before);
+  await assert.rejects(
+    linkEvidence(root, { claimId: claim.id, snapshotId, quote: "据".repeat(4000) }),
+    { code: "METADATA_TOO_LARGE" },
+  );
+  assert.equal((await readFile(place.claims, "utf8")) === before, true);
+  assert.equal((await loadWorkspace(root)).claims.length, rows.length);
 });
 
 test("equal bytes share an immutable object while snapshots remain distinct", async (t) => {

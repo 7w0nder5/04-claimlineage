@@ -31,6 +31,19 @@ node packages/cli/src/cli.js serve --workspace demo
 
 打开命令输出的本机地址。服务只监听 `127.0.0.1`，每次启动生成新的会话令牌，不包含分析脚本、Cookie 或远程资源。
 
+## 给同一条论断补充来源
+
+在网页的 Add evidence 中，先保存另一份来源，再从 Link this quote to 选择已有论断，粘贴引文。回到 Claims 后可按任一来源或引文搜索，展开 Quote in context 查看存档的前后文。标出的字节范围从零开始，末尾位置不计入引文。
+
+命令行中，list 输出的 C 行是论断，S 行是快照。下面把示例文件中的第二句关联到已有论断。把两个占位符换成实际 ID。
+
+~~~sh
+node packages/cli/src/cli.js claim link <claim-id> --snapshot <snapshot-id> --quote "A matching digest proves integrity of stored bytes, not truth of the statement." --workspace demo
+node packages/cli/src/cli.js list --workspace demo --format json
+~~~
+
+每条论断最多关联 100 条引文。同一快照中的同一段文字只能关联一次，核验和导出会保留全部关联。
+
 ## 工作流程
 
 1. 初始化工作区，生成版本化元数据和按内容寻址的对象仓库。

@@ -23,27 +23,59 @@ function short(value, length = 12) {
   return value.length <= length ? value : `${value.slice(0, length)}…`;
 }
 
+const dates = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
 function dateText(value) {
-  return new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" }).format(new Date(value));
+  return dates.format(new Date(value));
 }
 
-function snapshotById(id) {
-  return state.snapshots.find((item) => item.id === id);
+const snapshotsById = new Map();
+
+function renderEvidence(evidence) {
+  const snapshot = snapshotsById.get(evidence.snapshotId);
+  const evidenceBox = document.createElement("div");
+  evidenceBox.className = "evidence";
+  const inner = document.createElement("div");
+  const quote = document.createElement("blockquote");
+  quote.textContent = `“${evidence.selector.exact}”`;
+  const footer = document.createElement("footer");
+  const source = document.createElement("span");
+  source.textContent = snapshot?.source.label || "Missing snapshot";
+  const digest = document.createElement("span");
+  digest.className = "mono";
+  digest.textContent = snapshot ? `sha256:${short(snapshot.sha256, 16)}` : "";
+  const offsets = document.createElement("span");
+  offsets.className = "mono";
+  offsets.textContent = `bytes ${evidence.selector.startByte}–${evidence.selector.endByte}`;
+  footer.append(source, digest, offsets);
+  inner.append(quote, footer);
+  evidenceBox.append(inner);
+  const { prefix, exact, suffix } = evidence.selector;
+  if (prefix || suffix) {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "Quote in context";
+    const passage = document.createElement("p");
+    const mark = document.createElement("mark");
+    mark.textContent = exact;
+    passage.append(prefix, mark, suffix);
+    details.append(summary, passage);
+    inner.append(details);
+  }
+  return evidenceBox;
 }
 
 function renderClaims() {
   const list = element("claim-list");
   const query = element("claim-filter").value.trim().toLocaleLowerCase();
   list.replaceChildren();
-  const claims = state.claims.filter((claim) => {
-    const evidence = claim.evidence[0];
-    const snapshot = snapshotById(evidence.snapshotId);
-    return [claim.statement, evidence.selector.exact, snapshot?.source.label || ""].join(" ").toLocaleLowerCase().includes(query);
-  });
+  const matches = (text) => text.toLocaleLowerCase().includes(query);
+  const claims = state.claims.filter((claim) =>
+    !query || matches(claim.statement) || claim.evidence.some((link) =>
+      matches(link.selector.exact) || matches(snapshotsById.get(link.snapshotId)?.source.label || "")));
   element("claim-empty").hidden = state.claims.length !== 0;
+  element("no-claims-found").hidden = !state.claims.length || claims.length !== 0;
   for (const claim of claims) {
-    const evidence = claim.evidence[0];
-    const snapshot = snapshotById(evidence.snapshotId);
     const article = document.createElement("article");
     article.className = "claim-card";
     const main = document.createElement("div");
@@ -52,7 +84,7 @@ function renderClaims() {
     meta.className = "claim-meta";
     const badge = document.createElement("span");
     badge.className = "badge";
-    badge.textContent = "Linked";
+    badge.textContent = claim.evidence.length === 1 ? "1 quote" : claim.evidence.length + " quotes";
     const created = document.createElement("span");
     created.textContent = dateText(claim.createdAt);
     const id = document.createElement("span");
@@ -63,24 +95,8 @@ function renderClaims() {
     heading.textContent = claim.statement;
     main.append(meta, heading);
 
-    const evidenceBox = document.createElement("div");
-    evidenceBox.className = "evidence";
-    const inner = document.createElement("div");
-    const quote = document.createElement("blockquote");
-    quote.textContent = `“${evidence.selector.exact}”`;
-    const footer = document.createElement("footer");
-    const source = document.createElement("span");
-    source.textContent = snapshot?.source.label || "Missing snapshot";
-    const digest = document.createElement("span");
-    digest.className = "mono";
-    digest.textContent = snapshot ? `sha256:${short(snapshot.sha256, 16)}` : "";
-    const offsets = document.createElement("span");
-    offsets.className = "mono";
-    offsets.textContent = `bytes ${evidence.selector.startByte}–${evidence.selector.endByte}`;
-    footer.append(source, digest, offsets);
-    inner.append(quote, footer);
-    evidenceBox.append(inner);
-    article.append(main, evidenceBox);
+    article.append(main);
+    for (const link of claim.evidence) article.append(renderEvidence(link));
     list.append(article);
   }
 }
@@ -135,7 +151,26 @@ function renderSnapshotSelect() {
   }
 }
 
+function syncClaimForm() {
+  const linking = Boolean(element("claim-select").value);
+  element("statement-label").hidden = linking;
+  element("statement-input").disabled = linking;
+  element("claim-submit").textContent = linking ? "Link quote to claim" : "Create claim lineage";
+}
+
+element("claim-select").addEventListener("change", syncClaimForm);
+
 function render() {
+  snapshotsById.clear();
+  for (const snapshot of state.snapshots) snapshotsById.set(snapshot.id, snapshot);
+  const select = element("claim-select");
+  const previous = select.value;
+  select.replaceChildren(new Option("A new claim", ""));
+  for (const claim of state.claims) {
+    select.append(new Option(short(claim.statement, 90) + " · " + short(claim.id, 8), claim.id));
+  }
+  select.value = previous;
+  syncClaimForm();
   element("workspace-name").textContent = state.workspace.name;
   element("workspace-id").textContent = state.workspace.id;
   element("snapshot-count").textContent = state.snapshots.length;
@@ -167,7 +202,8 @@ async function submitWith(button, action) {
     setStatus(error.message, true);
   } finally {
     button.disabled = false;
-    button.textContent = label;
+    if (button === element("claim-submit")) syncClaimForm();
+    else button.textContent = label;
   }
 }
 
@@ -206,13 +242,14 @@ element("file-form").addEventListener("submit", async (event) => {
   const file = element("file-input").files[0];
   if (!file) return;
   await submitWith(event.submitter, async () => {
-    await api("/api/imports", {
+    const { snapshot } = await api("/api/imports", {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream", "X-ClaimLineage-Filename": encodeURIComponent(file.name) },
       body: file,
     });
     event.target.reset();
     await refresh();
+    element("snapshot-select").value = snapshot.id;
     setStatus(`Saved immutable snapshot of ${file.name}.`);
   });
 });
@@ -221,9 +258,10 @@ element("url-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const url = element("url-input").value;
   await submitWith(event.submitter, async () => {
-    await api("/api/captures", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
+    const { snapshot } = await api("/api/captures", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url }) });
     event.target.reset();
     await refresh();
+    element("snapshot-select").value = snapshot.id;
     setStatus("Saved immutable web snapshot.");
   });
 });
@@ -231,19 +269,22 @@ element("url-form").addEventListener("submit", async (event) => {
 element("claim-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   await submitWith(event.submitter, async () => {
-    await api("/api/claims", {
+    const claimId = element("claim-select").value;
+    const target = claimId ? { claimId } : { statement: element("statement-input").value };
+    await api(claimId ? "/api/evidence" : "/api/claims", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        statement: element("statement-input").value,
+        ...target,
         snapshotId: element("snapshot-select").value,
         quote: element("quote-input").value,
       }),
     });
     event.target.reset();
+    element("claim-filter").value = "";
     await refresh();
     openView("claims");
-    setStatus("Claim lineage created and verified against the saved bytes.");
+    setStatus(claimId ? "Quote linked to the existing claim." : "Claim created with its first quote.");
   });
 });
 

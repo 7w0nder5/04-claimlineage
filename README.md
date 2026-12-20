@@ -47,7 +47,8 @@ Open the printed loopback URL. The server binds only to `127.0.0.1`, creates a f
 | `init <directory> [--name <name>]` | Create a new workspace without overwriting one |
 | `import <file> [--workspace <directory>]` | Copy one local file into immutable storage |
 | `capture <url> [--workspace <directory>]` | Capture one public HTTP or HTTPS resource |
-| `claim add ...` | Bind one statement to one exact quote |
+| `claim add ...` | Start a claim with one exact quote |
+| `claim link <claim-id> --snapshot <id> --quote <text>` | Attach a second passage or another source to that claim |
 | `list [--format text\|json]` | Show workspace contents |
 | `verify [--format text\|json]` | Verify every object and evidence selector |
 | `check <snapshot-id>` | Compare a source with its saved snapshot |

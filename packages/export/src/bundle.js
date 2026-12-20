@@ -12,7 +12,7 @@ import {
   validateCollections,
   validateSnapshotBytes,
   validateWorkspace,
-  verifyTextSelector,
+  verifyTextSelectors,
 } from "../../core/src/index.js";
 import {
   loadWorkspace,
@@ -120,18 +120,20 @@ export function validateBundle(bundle) {
   for (const claim of bundle.claims) {
     for (const evidence of claim.evidence) {
       const snapshot = snapshotsById.get(evidence.snapshotId);
-      const key = `${snapshot.sha256}\n${canonicalJson(evidence.selector)}`;
-      if (!selectorChecks.has(key)) {
-        const bytes = objects.get(snapshot.sha256);
+      const bytes = objects.get(snapshot.sha256);
+      if (!selectorChecks.has(bytes)) selectorChecks.set(bytes, new Map());
+      const checks = selectorChecks.get(bytes);
+      const key = canonicalJson(evidence.selector);
+      if (!checks.has(key)) {
         verificationWork += bytes.length;
         if (verificationWork > MAX_VERIFICATION_WORK_BYTES) {
           fail("VERIFICATION_WORK_LIMIT", `Bundle selector verification exceeds ${MAX_VERIFICATION_WORK_BYTES} byte-checks.`);
         }
-        selectorChecks.set(key, { bytes, selector: evidence.selector });
+        checks.set(key, evidence.selector);
       }
     }
   }
-  for (const { bytes, selector } of selectorChecks.values()) verifyTextSelector(bytes, selector);
+  for (const [bytes, checks] of selectorChecks) verifyTextSelectors(bytes, checks.values());
   for (const digest of objects.keys()) {
     if (!referenced.has(digest)) fail("UNREFERENCED_OBJECT", `Bundle object ${digest} is not referenced by a snapshot.`);
   }

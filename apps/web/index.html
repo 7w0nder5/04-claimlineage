@@ -66,6 +66,7 @@
             <span aria-hidden="true">⌕</span>
             <input id="claim-filter" type="search" placeholder="Filter claims, sources, or quotes">
           </label>
+          <p id="no-claims-found" hidden>No matching statements, quotes or sources.</p>
           <div id="claim-list" class="card-list"></div>
           <div id="claim-empty" class="empty-state" hidden>
             <span class="empty-icon" aria-hidden="true">⌘</span>
@@ -129,7 +130,10 @@
             <section class="panel">
               <div class="step"><span>2</span><div><h3>Connect a claim</h3><p>The quote must appear exactly once in the selected UTF-8 snapshot.</p></div></div>
               <form id="claim-form" class="form-stack">
-                <label>Claim
+                <label>Link this quote to
+                  <select id="claim-select"><option value="">A new claim</option></select>
+                </label>
+                <label id="statement-label">Claim
                   <textarea id="statement-input" required maxlength="2000" rows="4" placeholder="State the conclusion in your own words."></textarea>
                 </label>
                 <label>Source snapshot
@@ -138,7 +142,7 @@
                 <label>Exact quote
                   <textarea id="quote-input" required maxlength="4000" rows="7" placeholder="Paste the precise source passage that supports the claim."></textarea>
                 </label>
-                <button class="button primary wide" type="submit">Create claim lineage</button>
+                <button id="claim-submit" class="button primary wide" type="submit">Create claim lineage</button>
               </form>
             </section>
           </div>

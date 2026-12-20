@@ -9,6 +9,7 @@ claimlineage init <directory> [--name <name>]
 claimlineage import <file> [--workspace <directory>]
 claimlineage capture <http-or-https-url> [--workspace <directory>]
 claimlineage claim add --statement <text> --snapshot <id> --quote <text> [--workspace <directory>]
+claimlineage claim link <claim-id> --snapshot <id> --quote <text> [--workspace <directory>]
 claimlineage list [--workspace <directory>] [--format text|json]
 claimlineage verify [--workspace <directory>] [--format text|json]
 claimlineage check <snapshot-id> [--workspace <directory>] [--format text|json]
@@ -22,6 +23,8 @@ claimlineage check <snapshot-id> [--workspace <directory>] [--format text|json]
 | `1` | A checked source changed |
 | `2` | Input, data, or the requested operation was invalid |
 | `3` | A source was unavailable or its source type cannot be checked |
+
+Use the claim ID from the C line in list. Linking adds one unambiguous quote to the existing claim and keeps its statement and creation time. Repeating a quote from the same snapshot fails with DUPLICATE_EVIDENCE. Each claim accepts up to 100 links. Use list --format json for their context and byte ranges.
 
 ## Bundle commands
 

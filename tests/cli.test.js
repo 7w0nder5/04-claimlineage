@@ -52,7 +52,13 @@ test("CLI completes init, import, claim, verify, drift, export, verify, and impo
     "--quote", "Exact evidence",
   ])).code, 0);
   const listed = await run(["list", "--workspace", root, "--format", "json"]);
-  assert.equal(JSON.parse(listed.stdout).claims.length, 1);
+  const [claim] = JSON.parse(listed.stdout).claims;
+  const link = ["claim", "link", claim.id, "--workspace", root, "--snapshot", snapshotId, "--quote", "appears here."];
+  assert.equal((await run(link)).code, 0);
+  assert.match((await run(link)).stderr, /DUPLICATE_EVIDENCE/);
+  assert.equal((await run([...link.slice(0, -1), "absent"])).code, 2);
+  assert.deepEqual((await loadWorkspace(root)).claims[0].evidence.map((e) => e.selector.exact),
+    ["Exact evidence", "appears here."]);
   assert.equal((await run(["verify", "--workspace", root])).code, 0);
   assert.match((await run(["check", snapshotId, "--workspace", root])).stdout, /unchanged/);
   await writeFile(source, "Changed source.\n");

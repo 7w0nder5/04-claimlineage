@@ -75,10 +75,27 @@ test("web API supports local upload, exact claim, state, and verification", asyn
     body: JSON.stringify({ statement: "Web evidence exists.", snapshotId: snapshot.id, quote: "evidence is exact" }),
   });
   assert.equal(claimResponse.status, 201);
+  const { claim } = await claimResponse.json();
+  const second = await fetch(web.origin + "/api/imports", {
+    method: "POST",
+    headers: apiHeaders(web, { "Content-Type": "application/octet-stream", "X-ClaimLineage-Filename": "second.txt" }),
+    body: "甲：第二份证据。\n",
+  });
+  const { snapshot: other } = await second.json();
+  const link = (claimId) => fetch(web.origin + "/api/evidence", {
+    method: "POST",
+    headers: apiHeaders(web, { "Content-Type": "application/json; charset=utf-8" }),
+    body: JSON.stringify({ claimId, snapshotId: other.id, quote: "第二份证据" }),
+  });
+  assert.equal((await link(claim.id)).status, 201);
+  assert.equal((await (await link(claim.id)).json()).error.code, "DUPLICATE_EVIDENCE");
+  assert.equal((await (await link("absent")).json()).error.code, "MISSING_CLAIM");
   const stateResponse = await fetch(`${web.origin}/api/state`, { headers: { "X-ClaimLineage-Token": web.token } });
   assert.equal(stateResponse.status, 200);
   const state = await stateResponse.json();
-  assert.equal(state.snapshots.length, 1);
+  assert.equal(state.snapshots.length, 2);
+  assert.deepEqual(state.claims[0].evidence.map((item) => item.snapshotId), [snapshot.id, other.id]);
+  assert.equal(state.claims[0].evidence[1].selector.startByte, 6);
   assert.equal(state.claims.length, 1);
   assert.equal(JSON.stringify(state).includes("local-sources"), false);
   const verify = await fetch(`${web.origin}/api/verify`, {
@@ -121,4 +138,22 @@ test("web API rejects malformed UTF-8 before JSON field validation", async (t) =
       message: "Request body is not valid UTF-8 JSON.",
     },
   });
+});
+
+test("JSON endpoints reject misleading media types and non-object requests", async (t) => {
+  const web = await runningWeb(t);
+  for (const [type, body, code] of [
+    ["application/jsonp", "{}", "INVALID_CONTENT_TYPE"],
+    ["application/json", "null", "INVALID_REQUEST"],
+    ["application/json", "[]", "INVALID_REQUEST"],
+    ["application/json", '{"quote":"private"}', "INVALID_REQUEST"],
+  ]) {
+    const response = await fetch(web.origin + "/api/claims", {
+      method: "POST", headers: apiHeaders(web, { "Content-Type": type }), body,
+    });
+    assert.equal(response.status, 400);
+    const { error } = await response.json();
+    assert.equal(error.code, code);
+    assert.doesNotMatch(error.message, /private/);
+  }
 });

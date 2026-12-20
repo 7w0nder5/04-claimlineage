@@ -8,6 +8,7 @@ import { captureHttp, fetchHttpSnapshot } from "../../capture/src/http.js";
 import { importFile } from "../../capture/src/file.js";
 import {
   addClaim,
+  linkEvidence,
   currentSourceBytes,
   initWorkspace,
   loadWorkspace,
@@ -26,6 +27,7 @@ Usage:
   claimlineage import <file> [--workspace <directory>]
   claimlineage capture <http-or-https-url> [--workspace <directory>]
   claimlineage claim add --statement <text> --snapshot <id> --quote <text> [--workspace <directory>]
+  claimlineage claim link <claim-id> --snapshot <id> --quote <text> [--workspace <directory>]
   claimlineage list [--workspace <directory>] [--format text|json]
   claimlineage verify [--workspace <directory>] [--format text|json]
   claimlineage check <snapshot-id> [--workspace <directory>] [--format text|json]
@@ -114,6 +116,16 @@ export async function main(arguments_ = process.argv.slice(2), io = process) {
       rejectFlags(parsed.flags);
       const snapshot = await captureHttp(workspaceRoot, parsed.positionals[0]);
       io.stdout.write(`Captured ${terminalText(snapshot.source.finalUrl)} as snapshot ${terminalText(snapshot.id)} (${terminalText(snapshot.sha256)})\n`);
+      return 0;
+    }
+
+    if (command === "claim" && parsed.positionals[0] === "link") {
+      expectPositionals(parsed.positionals, 2, "claim link followed by one claim id");
+      const snapshotId = takeFlag(parsed.flags, "snapshot");
+      const quote = takeFlag(parsed.flags, "quote");
+      rejectFlags(parsed.flags);
+      const claim = await linkEvidence(workspaceRoot, { claimId: parsed.positionals[1], snapshotId, quote });
+      io.stdout.write('Linked quote ' + claim.evidence.length + ' to claim ' + terminalText(claim.id) + '\n');
       return 0;
     }
 

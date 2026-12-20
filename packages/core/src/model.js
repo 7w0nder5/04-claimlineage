@@ -92,7 +92,10 @@ function byteOrderMarkLength(bytes) {
 
 export function createTextSelector(bytes, exact) {
   nonEmptyString(exact, "quote", MAX_QUOTE_CHARACTERS);
-  const text = decodeUtf8(bytes);
+  return selectQuote(bytes, decodeUtf8(bytes), exact);
+}
+
+function selectQuote(bytes, text, exact) {
   const start = text.indexOf(exact);
   if (start === -1) fail("QUOTE_NOT_FOUND", "The exact quote does not occur in the snapshot.");
   if (text.indexOf(exact, start + 1) !== -1) {
@@ -122,16 +125,28 @@ export function validateTextSelector(value, path = "selector") {
 }
 
 export function verifyTextSelector(bytes, selector) {
+  return verifyTextSelectors(bytes, [selector]);
+}
+
+export function verifyTextSelectors(bytes, selectors) {
+  let text;
+  for (const selector of selectors) {
+    text ??= decodeUtf8(bytes);
+    verifyQuote(bytes, text, selector);
+  }
+  return true;
+}
+
+function verifyQuote(bytes, text, selector) {
   validateTextSelector(selector);
   if (selector.endByte > bytes.length) fail("SELECTOR_MISMATCH", "Evidence byte offsets exceed the snapshot size.");
   // An embedded U+FEFF at the start of a quote is part of its text.
   const selected = bytes.subarray(selector.startByte, selector.endByte);
   if (!Buffer.from(selector.exact, "utf8").equals(selected)) fail("SELECTOR_MISMATCH", "Evidence bytes no longer match the exact quote.");
-  const rebuilt = createTextSelector(bytes, selector.exact);
+  const rebuilt = selectQuote(bytes, text, selector.exact);
   for (const key of ["prefix", "suffix", "startByte", "endByte"]) {
     if (rebuilt[key] !== selector[key]) fail("SELECTOR_MISMATCH", `Evidence ${key} no longer matches the snapshot.`);
   }
-  return true;
 }
 
 export function validateWorkspace(value) {
