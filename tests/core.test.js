@@ -113,6 +113,25 @@ test("batch selector verification preserves Unicode offsets without repeated ful
   assert.equal(searches, 0);
 });
 
+test("overlapping suffix matches in a batch remain ambiguous", () => {
+  const quotes = Array.from({ length: 63 }, (_, i) => "a".repeat(i + 1));
+  const bytes = Buffer.from("a".repeat(50000) + " end");
+  const unique = createTextSelector(bytes, "end");
+  const selectors = quotes.map((exact) => ({
+    ...unique, exact, startByte: 0, endByte: exact.length,
+  }));
+  assert.throws(() => verifyTextSelectors(bytes, [unique, ...selectors]), { code: "QUOTE_AMBIGUOUS" });
+});
+
+test("long quotes spanning several batches preserve offset order and reject a late duplicate", () => {
+  const quotes = Array.from({ length: 70 }, (_, i) => "[" + i + "]猫😀" + "x".repeat(1010));
+  const text = "\ufeff" + quotes.join("😀") + ".".repeat(32);
+  const bytes = Buffer.from(text);
+  const selectors = quotes.map((quote) => createTextSelector(bytes, quote)).reverse();
+  assert.equal(verifyTextSelectors(bytes, selectors), true);
+  assert.throws(() => verifyTextSelectors(Buffer.from(text + quotes[0]), selectors), { code: "QUOTE_AMBIGUOUS" });
+});
+
 test("batch selector verification still rejects ambiguity and tampering", () => {
   const unique = Buffer.from("before target after", "utf8");
   const selector = createTextSelector(unique, "target");

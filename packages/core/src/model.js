@@ -143,7 +143,7 @@ export function verifyTextSelectors(bytes, selectors) {
   }
   const occurrences = findQuoteOccurrences(text, patterns);
   const starts = new Set(occurrences.map((matches) => matches[0]).filter((start) => start !== undefined));
-  const offsets = patterns.size < 64 ? prefixUtf8Offsets(text, starts) : utf8Offsets(text, starts);
+  const offsets = utf8Offsets(text, starts);
   for (const check of checks) {
     if (check.error) throw check.error;
     verifyQuote(bytes, text, check.selector, occurrences[patterns.get(check.selector.exact)], offsets);
@@ -192,75 +192,93 @@ function findQuoteOccurrences(text, patterns) {
     }
     return results;
   }
-  const nodes = [{ transitions: new Map(), failure: 0, outputLink: -1, outputs: [] }];
-  for (const [pattern, id] of patterns) {
+  // Each new code unit creates at most one trie node. Bound the working
+  // set even when most of a workspace consists of unrelated long quotes.
+  const maxUnits = 65536;
+  let batch = [];
+  let units = 0;
+  for (const entry of patterns) {
+    if (units + entry[0].length > maxUnits) {
+      matchBatch(text, batch, results);
+      batch = [];
+      units = 0;
+    }
+    batch.push(entry);
+    units += entry[0].length;
+  }
+  matchBatch(text, batch, results);
+  return results;
+}
+
+function matchBatch(text, batch, results) {
+  const nodes = [];
+  const terminals = [];
+  function addNode() {
+    nodes.push({ transitions: new Map(), failure: 0, first: Infinity, last: -1 });
+    return nodes.length - 1;
+  }
+  addNode();
+  for (const [pattern, id] of batch) {
     let state = 0;
     for (let index = 0; index < pattern.length; index += 1) {
       const unit = pattern.charCodeAt(index);
       let next = nodes[state].transitions.get(unit);
       if (next === undefined) {
-        next = nodes.length;
+        next = addNode();
         nodes[state].transitions.set(unit, next);
-        nodes.push({ transitions: new Map(), failure: 0, outputLink: -1, outputs: [] });
       }
       state = next;
     }
-    nodes[state].outputs.push({ id, length: pattern.length });
+    terminals.push({ state, id, length: pattern.length });
   }
-  const queue = [];
-  for (const child of nodes[0].transitions.values()) queue.push(child);
+  const queue = [...nodes[0].transitions.values()];
   for (let head = 0; head < queue.length; head += 1) {
-    const state = queue[head];
-    const node = nodes[state];
-    node.outputLink = nodes[node.failure].outputs.length > 0 ? node.failure : nodes[node.failure].outputLink;
+    const node = nodes[queue[head]];
     for (const [unit, child] of node.transitions) {
       let fallback = node.failure;
       while (fallback !== 0 && !nodes[fallback].transitions.has(unit)) fallback = nodes[fallback].failure;
-      const target = nodes[fallback].transitions.get(unit);
-      nodes[child].failure = target === undefined || target === child ? 0 : target;
+      nodes[child].failure = nodes[fallback].transitions.get(unit) ?? 0;
       queue.push(child);
     }
   }
-  let unresolved = patterns.size;
   let state = 0;
-  for (let index = 0; index < text.length && unresolved > 0; index += 1) {
+  for (let index = 0; index < text.length; index += 1) {
     const unit = text.charCodeAt(index);
     while (state !== 0 && !nodes[state].transitions.has(unit)) state = nodes[state].failure;
     state = nodes[state].transitions.get(unit) ?? 0;
-    for (let outputState = state; outputState !== -1; outputState = nodes[outputState].outputLink) {
-      for (const output of nodes[outputState].outputs) {
-        const starts = results[output.id];
-        if (starts.length >= 2) continue;
-        starts.push(index - output.length + 1);
-        if (starts.length === 2) unresolved -= 1;
-      }
-    }
+    if (state === 0) continue;
+    const node = nodes[state];
+    if (node.last < 0) node.first = index;
+    node.last = index;
   }
-  return results;
-}
-
-function prefixUtf8Offsets(text, requested) {
-  return new Map([...requested].map((index) => [index, Buffer.byteLength(text.slice(0, index), "utf8")]));
+  // Each match is also a match for all its suffixes. Propagate endpoints
+  // once per node instead of enumerating every suffix at every position.
+  for (let i = queue.length - 1; i >= 0; i -= 1) {
+    const node = nodes[queue[i]];
+    if (node.last < 0 || node.failure === 0) continue;
+    const suffix = nodes[node.failure];
+    suffix.first = Math.min(suffix.first, node.first);
+    suffix.last = Math.max(suffix.last, node.last);
+  }
+  for (const { state: terminal, id, length } of terminals) {
+    const { first, last } = nodes[terminal];
+    if (last < 0) continue;
+    results[id].push(first - length + 1);
+    if (first !== last) results[id].push(last - length + 1);
+  }
 }
 
 function utf8Offsets(text, requested) {
   const offsets = new Map();
-  if (requested.has(0)) offsets.set(0, 0);
-  let byteOffset = 0;
-  for (let index = 0; index < text.length; index += 1) {
-    const first = text.charCodeAt(index);
-    if (first >= 0xd800 && first <= 0xdbff && index + 1 < text.length) {
-      const second = text.charCodeAt(index + 1);
-      if (second >= 0xdc00 && second <= 0xdfff) {
-        if (requested.has(index + 1)) offsets.set(index + 1, byteOffset + 3);
-        byteOffset += 4;
-        index += 1;
-        if (requested.has(index + 1)) offsets.set(index + 1, byteOffset);
-        continue;
-      }
-    }
-    byteOffset += first <= 0x7f ? 1 : first <= 0x7ff ? 2 : 3;
-    if (requested.has(index + 1)) offsets.set(index + 1, byteOffset);
+  let previous = 0;
+  let bytes = 0;
+  for (const index of [...requested].sort((a, b) => a - b)) {
+    // Never cut a surrogate pair in two when advancing the byte cursor.
+    const unit = text.charCodeAt(index);
+    const boundary = unit >= 0xdc00 && unit <= 0xdfff ? index - 1 : index;
+    bytes += Buffer.byteLength(text.slice(previous, boundary), "utf8");
+    offsets.set(index, bytes + (index === boundary ? 0 : 3));
+    previous = boundary;
   }
   return offsets;
 }
