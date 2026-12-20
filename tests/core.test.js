@@ -9,6 +9,7 @@ import {
   validateCollections,
   validateWorkspace,
   verifyTextSelector,
+  verifyTextSelectors,
 } from "../packages/core/src/index.js";
 
 test("canonical JSON sorts every object and ends with one newline", () => {
@@ -90,6 +91,39 @@ test("text selector verification detects offset and context changes", () => {
   const selector = createTextSelector(bytes, "exact");
   assert.throws(() => verifyTextSelector(bytes, { ...selector, startByte: 0 }), /no longer match|no longer matches/);
   assert.throws(() => verifyTextSelector(bytes, { ...selector, prefix: "wrong" }), /prefix no longer matches/);
+});
+
+test("batch selector verification preserves Unicode offsets without repeated full-text searches", () => {
+  const distinct = Array.from({ length: 62 }, (_, index) => `[quote-${String(index).padStart(2, "0")}]`);
+  const quotes = [...distinct, "tail", "longtail"];
+  const text = `\ufeff${"prefix\ud83d\ude00".repeat(1000)} ${[...distinct, "longtail"].join(` ${"middle\u732b".repeat(20)} `)} omega`;
+  const bytes = Buffer.from(text, "utf8");
+  const selectors = quotes.map((exact) => createTextSelector(bytes, exact));
+  const originalIndexOf = String.prototype.indexOf;
+  let searches = 0;
+  String.prototype.indexOf = function (...arguments_) {
+    searches += 1;
+    return originalIndexOf.apply(this, arguments_);
+  };
+  try {
+    assert.equal(verifyTextSelectors(bytes, selectors), true);
+  } finally {
+    String.prototype.indexOf = originalIndexOf;
+  }
+  assert.equal(searches, 0);
+});
+
+test("batch selector verification still rejects ambiguity and tampering", () => {
+  const unique = Buffer.from("before target after", "utf8");
+  const selector = createTextSelector(unique, "target");
+  assert.throws(
+    () => verifyTextSelectors(Buffer.from("before target after target", "utf8"), [selector]),
+    /more than once/,
+  );
+  assert.throws(
+    () => verifyTextSelectors(unique, [{ ...selector, suffix: "wrong" }]),
+    /suffix no longer matches/,
+  );
 });
 
 test("collection validation rejects missing references and duplicate ids", () => {

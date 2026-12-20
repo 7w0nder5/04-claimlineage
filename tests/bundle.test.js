@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 import { importUpload } from "../packages/capture/src/file.js";
-import { addClaim, initWorkspace, loadWorkspace } from "../packages/storage/src/workspace.js";
+import { addClaim, initWorkspace, loadWorkspace, verifyWorkspace } from "../packages/storage/src/workspace.js";
 import {
   BUNDLE_FORMAT,
   MAX_BUNDLE_EVIDENCE_LINKS,
@@ -14,7 +14,7 @@ import {
   validateBundle,
   verifyBundleFile,
 } from "../packages/export/src/bundle.js";
-import { createTextSelector, sha256 } from "../packages/core/src/index.js";
+import { canonicalJson, createTextSelector, sha256 } from "../packages/core/src/index.js";
 import { temporaryDirectory } from "./helpers.js";
 
 async function populatedWorkspace(t) {
@@ -44,6 +44,24 @@ test("bundle verification reports content and digest", async (t) => {
   assert.equal(report.snapshots, 1);
   assert.equal(report.claims, 1);
   assert.equal(report.sha256, sha256(await readFile(file)));
+});
+
+test("workspace and bundle verification preserve many quotes from one large snapshot", async (t) => {
+  const root = await temporaryDirectory(t);
+  await initWorkspace(root, { name: "Many passages" });
+  const quotes = Array.from({ length: 64 }, (_, index) => `[passage-${String(index).padStart(2, "0")}]`);
+  const text = quotes.map((quote) => `${"source text ".repeat(3000)}${quote}`).join("\n");
+  const bytes = Buffer.from(text);
+  const snapshot = await importUpload(root, { bytes, name: "large-source.txt" });
+  const claim = await addClaim(root, { statement: "Many passages share one source.", snapshotId: snapshot.id, quote: quotes[0] });
+  claim.evidence = quotes.map((quote) => ({ snapshotId: snapshot.id, selector: createTextSelector(bytes, quote) }));
+  const state = await loadWorkspace(root);
+  await writeFile(state.place.claims, canonicalJson([claim]), "utf8");
+
+  assert.equal((await verifyWorkspace(root)).valid, true);
+  const file = path.join(await temporaryDirectory(t), "many-passages.clb");
+  await exportBundle(root, file);
+  assert.equal((await verifyBundleFile(file)).valid, true);
 });
 
 test("bundle export refuses to overwrite an existing path", async (t) => {

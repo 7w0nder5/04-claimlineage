@@ -129,24 +129,140 @@ export function verifyTextSelector(bytes, selector) {
 }
 
 export function verifyTextSelectors(bytes, selectors) {
-  let text;
-  for (const selector of selectors) {
-    text ??= decodeUtf8(bytes);
-    verifyQuote(bytes, text, selector);
+  const checks = [...selectors].map((selector) => ({ selector }));
+  if (checks.length === 0) return true;
+  const text = decodeUtf8(bytes);
+  const patterns = new Map();
+  for (const check of checks) {
+    try {
+      validateSelectedBytes(bytes, check.selector);
+      if (!patterns.has(check.selector.exact)) patterns.set(check.selector.exact, patterns.size);
+    } catch (error) {
+      check.error = error;
+    }
+  }
+  const occurrences = findQuoteOccurrences(text, patterns);
+  const starts = new Set(occurrences.map((matches) => matches[0]).filter((start) => start !== undefined));
+  const offsets = patterns.size < 64 ? prefixUtf8Offsets(text, starts) : utf8Offsets(text, starts);
+  for (const check of checks) {
+    if (check.error) throw check.error;
+    verifyQuote(bytes, text, check.selector, occurrences[patterns.get(check.selector.exact)], offsets);
   }
   return true;
 }
 
-function verifyQuote(bytes, text, selector) {
+function validateSelectedBytes(bytes, selector) {
   validateTextSelector(selector);
   if (selector.endByte > bytes.length) fail("SELECTOR_MISMATCH", "Evidence byte offsets exceed the snapshot size.");
   // An embedded U+FEFF at the start of a quote is part of its text.
   const selected = bytes.subarray(selector.startByte, selector.endByte);
   if (!Buffer.from(selector.exact, "utf8").equals(selected)) fail("SELECTOR_MISMATCH", "Evidence bytes no longer match the exact quote.");
-  const rebuilt = selectQuote(bytes, text, selector.exact);
+}
+
+function verifyQuote(bytes, text, selector, starts, offsets) {
+  if (!starts || starts.length === 0) fail("QUOTE_NOT_FOUND", "The exact quote does not occur in the snapshot.");
+  if (starts.length > 1) fail("QUOTE_AMBIGUOUS", "The exact quote occurs more than once; include more surrounding text.");
+  const start = starts[0];
+  const startByte = byteOrderMarkLength(bytes) + offsets.get(start);
+  const rebuilt = {
+    type: "TextQuoteSelector",
+    exact: selector.exact,
+    prefix: contextBefore(text, start),
+    suffix: contextAfter(text, start + selector.exact.length),
+    startByte,
+    endByte: startByte + Buffer.byteLength(selector.exact, "utf8"),
+  };
   for (const key of ["prefix", "suffix", "startByte", "endByte"]) {
     if (rebuilt[key] !== selector[key]) fail("SELECTOR_MISMATCH", `Evidence ${key} no longer matches the snapshot.`);
   }
+}
+
+function findQuoteOccurrences(text, patterns) {
+  const results = Array.from({ length: patterns.size }, () => []);
+  if (patterns.size === 0) return results;
+  // Native substring search wins for ordinary claims. The automaton pays off
+  // when a review attaches many different quotes to the same large snapshot.
+  if (patterns.size < 64) {
+    for (const [pattern, id] of patterns) {
+      const first = text.indexOf(pattern);
+      if (first === -1) continue;
+      results[id].push(first);
+      const second = text.indexOf(pattern, first + 1);
+      if (second !== -1) results[id].push(second);
+    }
+    return results;
+  }
+  const nodes = [{ transitions: new Map(), failure: 0, outputLink: -1, outputs: [] }];
+  for (const [pattern, id] of patterns) {
+    let state = 0;
+    for (let index = 0; index < pattern.length; index += 1) {
+      const unit = pattern.charCodeAt(index);
+      let next = nodes[state].transitions.get(unit);
+      if (next === undefined) {
+        next = nodes.length;
+        nodes[state].transitions.set(unit, next);
+        nodes.push({ transitions: new Map(), failure: 0, outputLink: -1, outputs: [] });
+      }
+      state = next;
+    }
+    nodes[state].outputs.push({ id, length: pattern.length });
+  }
+  const queue = [];
+  for (const child of nodes[0].transitions.values()) queue.push(child);
+  for (let head = 0; head < queue.length; head += 1) {
+    const state = queue[head];
+    const node = nodes[state];
+    node.outputLink = nodes[node.failure].outputs.length > 0 ? node.failure : nodes[node.failure].outputLink;
+    for (const [unit, child] of node.transitions) {
+      let fallback = node.failure;
+      while (fallback !== 0 && !nodes[fallback].transitions.has(unit)) fallback = nodes[fallback].failure;
+      const target = nodes[fallback].transitions.get(unit);
+      nodes[child].failure = target === undefined || target === child ? 0 : target;
+      queue.push(child);
+    }
+  }
+  let unresolved = patterns.size;
+  let state = 0;
+  for (let index = 0; index < text.length && unresolved > 0; index += 1) {
+    const unit = text.charCodeAt(index);
+    while (state !== 0 && !nodes[state].transitions.has(unit)) state = nodes[state].failure;
+    state = nodes[state].transitions.get(unit) ?? 0;
+    for (let outputState = state; outputState !== -1; outputState = nodes[outputState].outputLink) {
+      for (const output of nodes[outputState].outputs) {
+        const starts = results[output.id];
+        if (starts.length >= 2) continue;
+        starts.push(index - output.length + 1);
+        if (starts.length === 2) unresolved -= 1;
+      }
+    }
+  }
+  return results;
+}
+
+function prefixUtf8Offsets(text, requested) {
+  return new Map([...requested].map((index) => [index, Buffer.byteLength(text.slice(0, index), "utf8")]));
+}
+
+function utf8Offsets(text, requested) {
+  const offsets = new Map();
+  if (requested.has(0)) offsets.set(0, 0);
+  let byteOffset = 0;
+  for (let index = 0; index < text.length; index += 1) {
+    const first = text.charCodeAt(index);
+    if (first >= 0xd800 && first <= 0xdbff && index + 1 < text.length) {
+      const second = text.charCodeAt(index + 1);
+      if (second >= 0xdc00 && second <= 0xdfff) {
+        if (requested.has(index + 1)) offsets.set(index + 1, byteOffset + 3);
+        byteOffset += 4;
+        index += 1;
+        if (requested.has(index + 1)) offsets.set(index + 1, byteOffset);
+        continue;
+      }
+    }
+    byteOffset += first <= 0x7f ? 1 : first <= 0x7ff ? 2 : 3;
+    if (requested.has(index + 1)) offsets.set(index + 1, byteOffset);
+  }
+  return offsets;
 }
 
 export function validateWorkspace(value) {

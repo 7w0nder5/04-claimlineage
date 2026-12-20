@@ -36,7 +36,7 @@ Open the printed loopback URL. The server binds only to `127.0.0.1`, creates a f
 1. **Initialize a workspace.** ClaimLineage creates a `.claimlineage` directory with versioned JSON metadata and a content-addressed object store.
 2. **Save a source.** Import a local UTF-8 file, upload one through the local interface, or explicitly capture one public HTTP or HTTPS resource.
 3. **Connect a claim.** The selected quote must occur exactly once. ClaimLineage stores the quote, context, and exact UTF-8 byte offsets.
-4. **Verify.** The verifier recalculates every SHA-256 digest and replays every quote selector against the stored bytes.
+4. **Verify.** The verifier recalculates every SHA-256 digest and replays every quote selector against the stored bytes. Many distinct quotes from one large snapshot are matched in one pass without weakening exact-match or uniqueness checks.
 5. **Check drift.** Local sources can be compared with the saved snapshot without changing it.
 6. **Export.** A canonical `.clb` file includes public metadata and the referenced objects. Absolute local paths are excluded.
 
