@@ -31,6 +31,12 @@ node packages/cli/src/cli.js serve --workspace demo
 
 Open the printed loopback URL. The server binds only to `127.0.0.1`, creates a fresh session token, and sends no analytics, cookies, or remote assets.
 
+## Check the quote offsets
+
+Use the first sentence as the quote, then export a bundle for a second reader. A multibyte character before the quote shifts the byte range by more than one byte. Check the recorded offsets against the saved snapshot.
+
+[Source](examples/source.txt) · [Evidence model](packages/core/src/model.js) · [Bundle format](packages/export/src/bundle.js) · [Verification tests](tests/bundle.test.js)
+
 ## Core workflow
 
 1. **Initialize a workspace.** ClaimLineage creates a `.claimlineage` directory with versioned JSON metadata and a content-addressed object store.
@@ -103,3 +109,8 @@ Read [CONTRIBUTING.md](CONTRIBUTING.md). Any format change needs a compatibility
 ## License
 
 [MIT](LICENSE)
+
+
+---
+
+[Project index](https://github.com/7w0nder5)　·　[CI runs](https://github.com/7w0nder5/04-claimlineage/actions)

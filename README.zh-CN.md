@@ -31,6 +31,12 @@ node packages/cli/src/cli.js serve --workspace demo
 
 打开命令输出的本机地址。服务只监听 `127.0.0.1`，每次启动生成新的会话令牌，不包含分析脚本、Cookie 或远程资源。
 
+## 核对引文的起止位置
+
+用示例第一句建一条论断，再导出 `.clb` 交给另一位读者。把这句话前面的内容换成中文时，要按 UTF-8 字节数重新定位。一个汉字通常占多个字节。
+
+[原文](examples/source.txt) · [证据模型](packages/core/src/model.js) · [离线包](packages/export/src/bundle.js) · [核验测试](tests/bundle.test.js)
+
 ## 给同一条论断补充来源
 
 在网页的 Add evidence 中，先保存另一份来源，再从 Link this quote to 选择已有论断，粘贴引文。回到 Claims 后可按任一来源或引文搜索，展开 Quote in context 查看存档的前后文。标出的字节范围从零开始，末尾位置不计入引文。
@@ -89,3 +95,8 @@ npm run test:coverage:gate
 ## 许可证
 
 [MIT](LICENSE)
+
+
+---
+
+[全部项目](https://github.com/7w0nder5)　·　[持续集成](https://github.com/7w0nder5/04-claimlineage/actions)
