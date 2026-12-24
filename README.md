@@ -4,6 +4,8 @@ A reviewer opens a citation and finds the page has changed. Which passage suppor
 
 [简体中文](README.zh-CN.md)
 
+[Check large snapshots](tests/batch.test.js) with `node --test tests/batch.test.js`. The same UTF-8 checks run on 63, 64 and 65 quotations across the switch to batch search. Each case verifies the last byte range, duplicates the final passage and shifts its offset by one byte in a separate check.
+
 ## Try it in two minutes
 
 Node.js 20 or newer is the only requirement. There are no runtime dependencies and no install step.

@@ -4,6 +4,8 @@
 
 [English](README.md)
 
+用 `node --test tests/batch.test.js` [复核大文件](tests/batch.test.js)。在超过 1 MiB 的中英混排原文中，分别核对 63、64、65 条引文，跨过批量搜索的切换点。重复末条引文和移动一个字节会分别触发歧义与位置错误。
+
 ## 两分钟体验
 
 只需要 Node.js 20 或更高版本，无运行时依赖，也不需要安装步骤。
