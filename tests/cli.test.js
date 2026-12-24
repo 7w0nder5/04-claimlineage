@@ -120,3 +120,20 @@ test("CLI returns code 2 for malformed claim and absent workspace", async (t) =>
   assert.equal(malformed.code, 2);
   assert.match(malformed.stderr, /INVALID_ARGUMENT/);
 });
+
+test("CLI rejects --workspace where the command has explicit paths", async (t) => {
+  const parent = await temporaryDirectory(t);
+  const destination = path.join(parent, "destination");
+  const cases = [
+    ["init", destination, "--workspace", parent],
+    ["bundle", "verify", path.join(parent, "absent.clb"), "--workspace", parent],
+    ["bundle", "import", path.join(parent, "absent.clb"), destination, "--workspace", parent],
+  ];
+
+  for (const arguments_ of cases) {
+    const result = await run(arguments_);
+    assert.equal(result.code, 2);
+    assert.match(result.stderr, /Unknown option --workspace\. \[UNKNOWN_OPTION\]/);
+  }
+  await assert.rejects(readFile(path.join(destination, ".claimlineage", "workspace.json")), { code: "ENOENT" });
+});

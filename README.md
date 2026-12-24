@@ -65,6 +65,8 @@ Use the first sentence as the quote, then export a bundle for a second reader. A
 
 Exit code `0` means success or a source was confirmed unchanged, `1` means a checked source changed, `2` means the request or data was invalid, and `3` means a source could not be checked. See [CLI reference](docs/CLI.md) for the exact forms.
 
+Options are accepted only on the command forms that list them. In particular, `init`, `bundle verify`, and `bundle import` use their explicit path arguments and reject `--workspace` instead of silently ignoring it.
+
 ## Integrity and network boundaries
 
 - Snapshots are immutable and addressed by lowercase SHA-256.

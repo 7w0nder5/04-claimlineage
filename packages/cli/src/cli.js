@@ -92,9 +92,11 @@ export async function main(arguments_ = process.argv.slice(2), io = process) {
   try {
     const command = arguments_[0];
     const parsed = parseTokens(arguments_.slice(1));
+    const workspaceProvided = parsed.flags.has("workspace");
     const workspaceRoot = path.resolve(takeFlag(parsed.flags, "workspace", "."));
 
     if (command === "init") {
+      if (workspaceProvided) throw new ClaimLineageError("UNKNOWN_OPTION", "Unknown option --workspace.");
       expectPositionals(parsed.positionals, 1, "one destination directory");
       const name = takeFlag(parsed.flags, "name");
       rejectFlags(parsed.flags);
@@ -185,6 +187,7 @@ export async function main(arguments_ = process.argv.slice(2), io = process) {
         return 0;
       }
       if (action === "verify") {
+        if (workspaceProvided) throw new ClaimLineageError("UNKNOWN_OPTION", "Unknown option --workspace.");
         expectPositionals(parsed.positionals, 2, "bundle verify and one input file");
         const format = parseFormat(parsed.flags);
         rejectFlags(parsed.flags);
@@ -193,6 +196,7 @@ export async function main(arguments_ = process.argv.slice(2), io = process) {
         return 0;
       }
       if (action === "import") {
+        if (workspaceProvided) throw new ClaimLineageError("UNKNOWN_OPTION", "Unknown option --workspace.");
         expectPositionals(parsed.positionals, 3, "bundle import, one input file, and one destination directory");
         rejectFlags(parsed.flags);
         const result = await importBundle(parsed.positionals[1], parsed.positionals[2]);
