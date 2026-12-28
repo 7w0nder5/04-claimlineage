@@ -23,6 +23,7 @@ import {
   validateCollections,
   validateSnapshot,
   validateSnapshotBytes,
+  validateSnapshotLength,
   validateTextSelector,
   validateWorkspace,
   verifyTextSelectors,
@@ -389,17 +390,16 @@ export async function addClaim(root, {
 }
 
 export async function verifyWorkspace(root) {
-  const state = await loadWorkspace(root);
-  const referenced = new Set();
-  const objectBytes = new Map();
+  return verifyWorkspaceObjects(await loadWorkspace(root));
+}
+
+// Use the same validated metadata throughout an export. Process each object
+// before reading the next one so that a large workspace need not fit in RAM.
+export async function verifyWorkspaceObjects(state, onVerifiedObject) {
+  const referenced = new Map();
   for (const snapshot of state.snapshots) {
-    let bytes = objectBytes.get(snapshot.sha256);
-    if (!bytes) {
-      bytes = await readObject(state.place, snapshot.sha256);
-      objectBytes.set(snapshot.sha256, bytes);
-    }
-    validateSnapshotBytes(snapshot, bytes);
-    referenced.add(snapshot.sha256);
+    if (!referenced.has(snapshot.sha256)) referenced.set(snapshot.sha256, []);
+    referenced.get(snapshot.sha256).push(snapshot);
   }
   const snapshotsById = new Map(state.snapshots.map((item) => [item.id, item]));
   const checks = new Map();
@@ -410,8 +410,13 @@ export async function verifyWorkspace(root) {
       checks.get(digest).set(canonicalJson(selector), selector);
     }
   }
-  for (const [digest, selectors] of checks) {
-    verifyTextSelectors(objectBytes.get(digest), selectors.values());
+  for (const [digest, snapshots] of referenced) {
+    const bytes = await readObject(state.place, digest);
+    for (const snapshot of snapshots) validateSnapshotLength(snapshot, bytes);
+    if (sha256(bytes) !== digest) fail("OBJECT_HASH_MISMATCH", `Snapshot ${snapshots[0].id} failed SHA-256 verification.`);
+    const selectors = checks.get(digest);
+    if (selectors) verifyTextSelectors(bytes, selectors.values());
+    onVerifiedObject?.(digest, bytes);
   }
   const entries = await readdir(state.place.objects, { withFileTypes: true });
   const orphanObjects = [];

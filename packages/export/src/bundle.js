@@ -10,15 +10,14 @@ import {
   isSha256,
   sha256,
   validateCollections,
-  validateSnapshotBytes,
+  validateSnapshotLength,
   validateWorkspace,
   verifyTextSelectors,
 } from "../../core/src/index.js";
 import {
   loadWorkspace,
-  readObject,
   replaceWorkspaceData,
-  verifyWorkspace,
+  verifyWorkspaceObjects,
 } from "../../storage/src/workspace.js";
 
 export const BUNDLE_FORMAT = "claimlineage-bundle";
@@ -59,11 +58,13 @@ function decodeBase64(value, digest) {
 }
 
 export async function createBundle(root) {
-  await verifyWorkspace(root);
   const state = await loadWorkspace(root);
   const objects = {};
-  for (const digest of [...new Set(state.snapshots.map((item) => item.sha256))].sort()) {
-    objects[digest] = (await readObject(state.place, digest)).toString("base64");
+  let encodedBytes = 0;
+  for (const snapshot of state.snapshots) {
+    if (Object.hasOwn(objects, snapshot.sha256)) continue;
+    objects[snapshot.sha256] = "";
+    encodedBytes += Math.ceil(snapshot.byteLength / 3) * 4;
   }
   const bundle = {
     format: BUNDLE_FORMAT,
@@ -73,6 +74,14 @@ export async function createBundle(root) {
     claims: [...state.claims].sort((left, right) => left.id.localeCompare(right.id)),
     objects,
   };
+  // Canonical JSON never escapes base64 characters. Empty string placeholders
+  // account for all punctuation, keys and indentation before any large reads.
+  if (encodedBytes + Buffer.byteLength(canonicalJson(bundle)) > MAX_BUNDLE_BYTES) {
+    fail("BUNDLE_TOO_LARGE", `Evidence bundle exceeds ${MAX_BUNDLE_BYTES} bytes.`);
+  }
+  await verifyWorkspaceObjects(state, (digest, bytes) => {
+    objects[digest] = bytes.toString("base64");
+  });
   validateBundle(bundle);
   return bundle;
 }
@@ -111,7 +120,7 @@ export function validateBundle(bundle) {
   for (const snapshot of bundle.snapshots) {
     const bytes = objects.get(snapshot.sha256);
     if (!bytes) fail("MISSING_OBJECT", `Bundle object ${snapshot.sha256} is missing.`);
-    validateSnapshotBytes(snapshot, bytes);
+    validateSnapshotLength(snapshot, bytes);
     referenced.add(snapshot.sha256);
     snapshotsById.set(snapshot.id, snapshot);
   }

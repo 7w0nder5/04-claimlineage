@@ -346,9 +346,14 @@ export function validateClaim(value, path = "claim") {
   return claim;
 }
 
+// A verified object can back several captures, each with its own recorded size.
+export function validateSnapshotLength(snapshot, bytes) {
+  if (bytes.length !== snapshot.byteLength) fail("OBJECT_SIZE_MISMATCH", `Snapshot ${snapshot.id} has an unexpected byte length.`);
+}
+
 export function validateSnapshotBytes(snapshot, bytes) {
   validateSnapshot(snapshot);
-  if (bytes.length !== snapshot.byteLength) fail("OBJECT_SIZE_MISMATCH", `Snapshot ${snapshot.id} has an unexpected byte length.`);
+  validateSnapshotLength(snapshot, bytes);
   if (sha256(bytes) !== snapshot.sha256) fail("OBJECT_HASH_MISMATCH", `Snapshot ${snapshot.id} failed SHA-256 verification.`);
   return true;
 }

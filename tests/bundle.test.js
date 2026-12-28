@@ -15,7 +15,7 @@ import {
   verifyBundleFile,
 } from "../packages/export/src/bundle.js";
 import { canonicalJson, createTextSelector, sha256 } from "../packages/core/src/index.js";
-import { temporaryDirectory } from "./helpers.js";
+import { fixedIdentity, temporaryDirectory } from "./helpers.js";
 
 async function populatedWorkspace(t) {
   const root = await temporaryDirectory(t);
@@ -24,6 +24,47 @@ async function populatedWorkspace(t) {
   await addClaim(root, { statement: "The source is durable.", snapshotId: snapshot.id, quote: "durable source sentence" });
   return root;
 }
+
+test("shared objects retain all snapshot lengths and selectors during verification and export", async (t) => {
+  const root = await populatedWorkspace(t);
+  const { snapshots, claims, place } = await loadWorkspace(root);
+  const alias = { ...snapshots[0], id: fixedIdentity().idFactory() };
+  snapshots.push(alias);
+  await writeFile(place.snapshots, canonicalJson(snapshots));
+  claims[0].evidence[0].snapshotId = alias.id;
+  await writeFile(place.claims, canonicalJson(claims));
+  const file = path.join(root, "shared.clb");
+  const { bundle } = await exportBundle(root, file);
+  assert.equal(validateBundle(bundle).objects.size, 1);
+  assert.equal((await verifyBundleFile(file)).snapshots, 2);
+  const wrongLength = { ...alias, byteLength: alias.byteLength + 1 };
+  await writeFile(place.snapshots, canonicalJson([snapshots[0], wrongLength]));
+  await assert.rejects(verifyWorkspace(root), { code: "OBJECT_SIZE_MISMATCH" });
+  assert.throws(() => validateBundle({ ...bundle, snapshots: [snapshots[0], wrongLength] }),
+    { code: "OBJECT_SIZE_MISMATCH" });
+  await writeFile(place.snapshots, canonicalJson(snapshots));
+  claims[0].evidence[0].selector.prefix = "wrong";
+  await writeFile(place.claims, canonicalJson(claims));
+  await assert.rejects(verifyWorkspace(root), { code: "SELECTOR_MISMATCH" });
+});
+
+test("export counts base64 expansion and metadata before opening oversized object sets", async (t) => {
+  const root = await populatedWorkspace(t);
+  const { snapshots, place } = await loadWorkspace(root);
+  const { idFactory } = fixedIdentity();
+  // 48 MiB of unique payload alone encodes to 64 MiB. No backing files are
+  // needed because the metadata already rules out a conforming export.
+  const rows = Array.from({ length: 6 }, (_, i) => ({
+    ...snapshots[0],
+    id: i === 0 ? snapshots[0].id : idFactory(),
+    sha256: sha256(Buffer.from(String(i))),
+    byteLength: (i === 5 ? 3 : 9) * 1024 * 1024,
+  }));
+  await writeFile(place.snapshots, canonicalJson(rows));
+  const output = path.join(root, "oversized.clb");
+  await assert.rejects(exportBundle(root, output), { code: "BUNDLE_TOO_LARGE" });
+  await assert.rejects(readFile(output), { code: "ENOENT" });
+});
 
 test("bundle export is byte-for-byte deterministic", async (t) => {
   const root = await populatedWorkspace(t);

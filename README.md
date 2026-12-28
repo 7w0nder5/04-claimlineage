@@ -4,6 +4,8 @@ A reviewer opens a citation and finds the page has changed. Which passage suppor
 
 [简体中文](README.zh-CN.md)
 
+When a daily capture stays unchanged, verification hashes its stored bytes once and checks every capture's length and quotations. Distinct objects are processed in sequence. Run `node scripts/verify-shared.js` to time five checks of 128 captures sharing one 4 MiB object. Export counts metadata and base64 expansion before reading objects so an oversized archive fails before allocation.
+
 [Check large snapshots](tests/batch.test.js) with `node --test tests/batch.test.js`. The same UTF-8 checks run on 63, 64 and 65 quotations across the switch to batch search. Each case verifies the last byte range, duplicates the final passage and shifts its offset by one byte in a separate check.
 
 ## Try it in two minutes
